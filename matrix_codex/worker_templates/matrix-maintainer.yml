@@ -19,4 +19,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -e .
-      - run: matrix-codex run-maintenance --task-json '${{ inputs.task_json }}'
+      - name: Run maintenance task
+        env:
+          TASK_JSON: ${{ inputs.task_json }}
+        run: matrix-codex run-maintenance --task-json "$TASK_JSON"

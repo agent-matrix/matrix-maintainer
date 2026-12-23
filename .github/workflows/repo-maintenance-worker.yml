@@ -17,7 +17,14 @@ permissions:
 jobs:
   maintain:
     runs-on: ubuntu-latest
+    env:
+      OPERATION: ${{ inputs.operation }}
     steps:
+      - name: Validate inputs
+        run: |
+          if ! printf '%s' "$OPERATION" | grep -Eq '^[a-z0-9][a-z0-9_.-]{0,63}$'; then
+            echo "::error::invalid operation"; exit 1
+          fi
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -28,7 +35,7 @@ jobs:
 
       - name: Create working branch
         run: |
-          BRANCH="matrix-codex/${{ inputs.operation }}-${{ github.run_id }}"
+          BRANCH="matrix-codex/${OPERATION}-${{ github.run_id }}"
           echo "BRANCH=$BRANCH" >> "$GITHUB_ENV"
           git checkout -b "$BRANCH"
 
@@ -59,8 +66,8 @@ jobs:
 
       - name: Run maintenance
         run: |
-          echo "Operation: ${{ inputs.operation }}"
-          case "${{ inputs.operation }}" in
+          echo "Operation: $OPERATION"
+          case "$OPERATION" in
             maintenance)
               echo "Run profile defaults"
               ;;
@@ -77,7 +84,7 @@ jobs:
               echo "Run security checks"
               ;;
             *)
-              echo "Unsupported operation: ${{ inputs.operation }}"
+              echo "Unsupported operation: $OPERATION"
               exit 1
               ;;
           esac
@@ -95,7 +102,7 @@ jobs:
       - name: Commit changes
         if: steps.changes.outputs.changed == 'true'
         run: |
-          git commit -m "chore: matrix-codex ${{ inputs.operation }}"
+          git commit -m "chore: matrix-codex $OPERATION"
 
       - name: Push branch
         if: steps.changes.outputs.changed == 'true'
