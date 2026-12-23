@@ -69,6 +69,7 @@ def test_cors_is_explicit_and_read_only(monkeypatch, tmp_path):
 def test_control_api_write_routes_require_token(monkeypatch):
     pytest.importorskip("sqlalchemy")  # the app/ service installs it from requirements.txt
     from fastapi import FastAPI
+
     from app.api.routes import router
     from app.db.database import get_session
 

@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from matrix_codex.api.auth import require_write_token
-from matrix_codex.storage.models import EventRecord, StorageDB
 from matrix_codex.settings import get_settings
+from matrix_codex.storage.models import EventRecord, StorageDB
 
 router = APIRouter(prefix="/maintainer", tags=["maintainer"])
 # Same file the backend and CLI use (STATE_DIR). This imported a repo_root()
