@@ -24,30 +24,68 @@ export default function Home() {
   const [actions, setActions] = useState<ActionEvent[]>([]);
 
   useEffect(() => {
-    fetch("/api/status")
-      .then((res) => res.json())
-      .then((data) => {
-        setRepos(data.repos || {});
-        setActions(data.actions || []);
-      })
-      .catch(() => undefined);
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let poll: ReturnType<typeof setInterval> | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let backoff = 1000;
 
-    const wsUrl = (process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws").trim();
-    const ws = new WebSocket(wsUrl);
+    const loadStatus = () =>
+      fetch("/api/status")
+        .then((res) => res.json())
+        .then((data) => {
+          setRepos(data.repos || {});
+          setActions(data.actions || []);
+        })
+        .catch(() => undefined);
 
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      setRepos((prev) => ({
-        ...prev,
-        [data.repo]: {
-          status: data.status,
-          updated: data.updated || Date.now() / 1000,
-        },
-      }));
-      setActions((prev) => [data, ...prev].slice(0, 50));
+    // Same-origin /ws by default (Next.js proxies it to the backend); an
+    // explicit NEXT_PUBLIC_WS_URL still wins, e.g. for local development.
+    const wsUrl = (
+      process.env.NEXT_PUBLIC_WS_URL ||
+      `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`
+    ).trim();
+
+    const connect = () => {
+      if (closed) return;
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        backoff = 1000;
+        if (poll) {
+          clearInterval(poll);
+          poll = null;
+        }
+        loadStatus();
+      };
+      ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        setRepos((prev) => ({
+          ...prev,
+          [data.repo]: {
+            status: data.status,
+            updated: data.updated || Date.now() / 1000,
+          },
+        }));
+        setActions((prev) => [data, ...prev].slice(0, 50));
+      };
+      ws.onclose = () => {
+        if (closed) return;
+        // Live updates unavailable: keep the page fresh by polling, and retry.
+        if (!poll) poll = setInterval(loadStatus, 15000);
+        retry = setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 2, 60000);
+      };
     };
 
-    return () => ws.close();
+    loadStatus();
+    connect();
+
+    return () => {
+      closed = true;
+      if (poll) clearInterval(poll);
+      if (retry) clearTimeout(retry);
+      ws?.close();
+    };
   }, []);
 
   const repoEntries = useMemo(() => Object.entries(repos).sort(([a], [b]) => a.localeCompare(b)), [repos]);
