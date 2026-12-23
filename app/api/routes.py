@@ -8,6 +8,7 @@ from app.control.dispatcher import DispatchRequest, Dispatcher
 from app.control.improvement import EvalResult, ImprovementPolicy, ImprovementProposal, evaluate_improvement
 from app.db.database import get_session
 from app.db.models import Event, Run
+from matrix_codex.api.auth import require_write_token
 
 router = APIRouter()
 
@@ -24,7 +25,7 @@ class DispatchInput(BaseModel):
     issue: str = Field(min_length=1)
 
 
-@router.post("/event")
+@router.post("/event", dependencies=[Depends(require_write_token)])
 def receive_event(event: EventInput, session: Session = Depends(get_session)) -> dict[str, str]:
     run = session.get(Run, event.run_id)
     if run is None:
@@ -63,7 +64,7 @@ def list_runs(session: Session = Depends(get_session)) -> list[dict[str, str]]:
     ]
 
 
-@router.post("/dispatch")
+@router.post("/dispatch", dependencies=[Depends(require_write_token)])
 def dispatch(input_data: DispatchInput, session: Session = Depends(get_session)) -> dict[str, str]:
     request = DispatchRequest(repo=input_data.repo, issue=input_data.issue)
     run_id = Dispatcher(session=session).dispatch(request)
@@ -83,7 +84,7 @@ class ImprovementInput(BaseModel):
     capability_changing: bool = False
 
 
-@router.post("/improvements/evaluate")
+@router.post("/improvements/evaluate", dependencies=[Depends(require_write_token)])
 def evaluate_candidate(input_data: ImprovementInput) -> dict:
     proposal = ImprovementProposal(
         repo=input_data.repo,

@@ -3,9 +3,10 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
+from matrix_codex.api.auth import cors_origins, require_write_token
 from matrix_codex.api.routes import router as maintainer_router
 from matrix_codex.settings import get_settings
 from matrix_codex.storage.models import EventRecord, StorageDB
@@ -14,10 +15,11 @@ app = FastAPI(title="matrix-codex-status")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    # Read-only, explicit origins (STATUS_CORS_ORIGINS); empty by default.
+    allow_origins=cors_origins(),
+    allow_credentials=False,
+    allow_methods=["GET"],
+    allow_headers=[],
 )
 
 clients: list[WebSocket] = []
@@ -46,7 +48,7 @@ def get_status() -> dict[str, Any]:
     return STATE
 
 
-@app.post("/event")
+@app.post("/event", dependencies=[Depends(require_write_token)])
 async def event(data: dict[str, Any]) -> dict[str, bool]:
     repo = str(data.get("repo", "unknown"))
     status = str(data.get("status", "unknown"))
