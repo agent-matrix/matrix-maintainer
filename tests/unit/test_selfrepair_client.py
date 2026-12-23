@@ -42,8 +42,9 @@ def test_local_client_scan_returns_health_dto(tmp_path, repo: RepoRefDTO) -> Non
     assert isinstance(report, RepoHealthReportDTO)
     assert report.schema_version == SCHEMA_VERSION
     assert report.repo.full_name == repo.full_name
-    # one issue expected (ci_missing_recent_success) since run_tests=true.
-    assert any(i.issue_type == "ci_missing_recent_success" for i in report.issues)
+    # No GitHub token in the local client: CI state can't be verified, so no
+    # issue is reported (the scanner used to invent one for every repo).
+    assert report.issues == []
 
 
 def test_local_client_repair_escalates_when_not_safe_only(repo: RepoRefDTO) -> None:

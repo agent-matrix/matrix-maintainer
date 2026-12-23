@@ -29,8 +29,16 @@ def check_single_repo(repo: RepoRef, settings: Settings) -> RepoHealthReport:
     return report
 
 
+def health_scanner(settings: Settings) -> HealthScanner:
+    return HealthScanner(ScannerConfig(
+        repositories_file=Path("config/repositories.yml"),
+        github_token=settings.cross_repo_token or settings.github_token,
+        organization=settings.github_org,
+    ))
+
+
 def scan_health(settings: Settings) -> list[HealthIssue]:
-    scanner = HealthScanner(ScannerConfig(repositories_file=Path("config/repositories.yml")))
+    scanner = health_scanner(settings)
     issues = scanner.scan()
     db = StorageDB(settings.state_dir / "maintainer_records.json")
     for issue in issues:

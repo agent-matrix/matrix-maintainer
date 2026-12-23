@@ -8,10 +8,9 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from matrix_codex.health_scanner import HealthScanner, ScannerConfig
 from matrix_codex.inventory.org_discovery import GitHubOrgDiscovery
 from matrix_codex.logging import configure_logging
-from matrix_codex.main import check_single_repo, plan_maintenance, run_daily, run_maintenance, scan_health
+from matrix_codex.main import check_single_repo, health_scanner, plan_maintenance, run_daily, run_maintenance, scan_health
 from matrix_codex.mcp.cli import app as mcp_app
 from matrix_codex.models import MaintenanceTask
 from matrix_codex.orchestration.pr_body import render as render_pr_body
@@ -75,8 +74,7 @@ def scan_health_cmd() -> None:
 @app.command("plan-maintenance")
 def plan_maintenance_cmd() -> None:
     settings = get_settings()
-    scanner = HealthScanner(ScannerConfig(repositories_file=Path("config/repositories.yml")))
-    issues = scanner.scan()
+    issues = health_scanner(settings).scan()
     tasks = plan_maintenance(settings, issues)
     console.print_json(data={"tasks": [task.model_dump(mode="json") for task in tasks]})
 
