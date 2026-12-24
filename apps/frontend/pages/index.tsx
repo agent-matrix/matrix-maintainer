@@ -77,9 +77,9 @@ export default function Home() {
         if (closed) return;
         const data = parseEvent(event.data);
         if (!data) return;                      // ignore malformed messages
-        const updated = data.updated ?? Date.now() / 1000;
+        const updated = data.updated as number;   // parseEvent requires a finite server time
         setRepos((prev) => mergeRepos(prev, { [data.repo]: { status: data.status, updated } }));
-        setActions((prev) => mergeActions(prev, [{ ...data, updated }]));
+        setActions((prev) => mergeActions(prev, [data]));
       };
       ws.onclose = () => {
         if (closed) return;

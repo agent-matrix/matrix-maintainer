@@ -31,4 +31,12 @@ assert.deepStrictEqual(parseEvent('{"repo":"r","status":"ok","updated":5}'), { r
 assert.strictEqual(parseSnapshot(null), null);
 assert.deepStrictEqual(parseSnapshot({ repos: { x: { status: "ok" } }, actions: [{ bad: 1 }] }), { repos: {}, actions: [] });
 
+// Non-finite or missing timestamps are rejected, so they can't outrank later updates.
+assert.deepStrictEqual(parseSnapshot(JSON.parse('{"repos":{"x":{"status":"bad","updated":1e309}},"actions":[]}')).repos, {});
+assert.strictEqual(parseEvent('{"repo":"r","status":"ok"}'), null);
+assert.strictEqual(parseEvent('{"repo":"r","status":"ok","updated":1e309}'), null);
+let r2 = mergeRepos({}, parseSnapshot({ repos: { x: { status: "ok", updated: 10 } } }).repos);
+r2 = mergeRepos(r2, { x: { status: "later", updated: 11 } });
+assert.strictEqual(r2.x.status, "later");
+
 console.log("statusMerge: all checks passed");

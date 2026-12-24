@@ -9,8 +9,13 @@ export type ActionEvent = { repo: string; status: string; updated?: number };
 const MAX_ACTIONS = 50;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+// Server timestamps only: finite numbers (JSON's 1e309 parses as Infinity,
+// which would otherwise outrank every later update).
+const isTime = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-/** A live event, or null when the message isn't a well-formed event. */
+/** A live event, or null when the message isn't a well-formed event.
+ *  Events without a valid server timestamp are dropped: the browser's clock
+ *  must not outrank newer server state. */
 export function parseEvent(raw: unknown): ActionEvent | null {
   let data: unknown = raw;
   if (typeof raw === "string") {
@@ -21,8 +26,8 @@ export function parseEvent(raw: unknown): ActionEvent | null {
     }
   }
   if (!isObj(data) || typeof data.repo !== "string" || typeof data.status !== "string") return null;
-  const updated = typeof data.updated === "number" && Number.isFinite(data.updated) ? data.updated : undefined;
-  return { repo: data.repo, status: data.status, updated };
+  if (!isTime(data.updated)) return null;
+  return { repo: data.repo, status: data.status, updated: data.updated };
 }
 
 /** A status snapshot, or null when the body isn't one. */
@@ -31,7 +36,7 @@ export function parseSnapshot(raw: unknown): { repos: RepoState; actions: Action
   const repos: RepoState = {};
   if (isObj(raw.repos)) {
     for (const [name, info] of Object.entries(raw.repos)) {
-      if (isObj(info) && typeof info.status === "string" && typeof info.updated === "number") {
+      if (isObj(info) && typeof info.status === "string" && isTime(info.updated)) {
         repos[name] = { status: info.status, updated: info.updated };
       }
     }
