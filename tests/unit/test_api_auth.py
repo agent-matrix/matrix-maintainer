@@ -84,3 +84,40 @@ def test_control_api_write_routes_require_token(monkeypatch):
     assert client.post("/improvements/evaluate", json=proposal).status_code == 401
     ok = client.post("/improvements/evaluate", json=proposal, headers={"X-Matrix-Token": TOKEN})
     assert ok.status_code == 200
+
+
+SECRET_EVENT = {**EVENT, "details": "fixture_secret_details", "payload": {"log": "fixture_secret_log"}}
+
+
+def test_public_status_and_ws_carry_only_the_projection(monkeypatch, tmp_path):
+    monkeypatch.setenv("MATRIX_API_TOKEN", TOKEN)
+    client = _backend(monkeypatch, tmp_path)
+    with client.websocket_connect("/ws") as ws:
+        assert client.post("/event", json=SECRET_EVENT, headers={"X-Matrix-Token": TOKEN}).status_code == 200
+        live = ws.receive_json()
+    assert set(live) == {"repo", "status", "updated"}
+    status = client.get("/status").json()
+    assert "fixture_secret" not in str(status) and "fixture_secret" not in str(live)
+    assert status["actions"][-1]["repo"] == "agent-matrix/demo"
+
+
+def test_persisted_events_are_projected_after_restart(monkeypatch, tmp_path):
+    monkeypatch.setenv("MATRIX_API_TOKEN", TOKEN)
+    client = _backend(monkeypatch, tmp_path)
+    client.post("/event", json=SECRET_EVENT, headers={"X-Matrix-Token": TOKEN})
+    with _backend(monkeypatch, tmp_path) as restarted:   # startup reloads stored events
+        status = restarted.get("/status").json()
+    assert status["actions"] and "fixture_secret" not in str(status)
+    assert set(status["actions"][-1]) == {"repo", "status", "updated"}
+
+
+@pytest.mark.parametrize("path", ["/maintainer/runs", "/maintainer/tasks", "/maintainer/events",
+                                  "/maintainer/health_scans"])
+def test_raw_maintainer_records_need_the_token(monkeypatch, tmp_path, path):
+    monkeypatch.setenv("MATRIX_API_TOKEN", TOKEN)
+    client = _backend(monkeypatch, tmp_path)
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get(path, headers={"X-Matrix-Token": TOKEN}).status_code == 200
+    monkeypatch.delenv("MATRIX_API_TOKEN")
+    assert client.get(path, headers={"X-Matrix-Token": TOKEN}).status_code == 503

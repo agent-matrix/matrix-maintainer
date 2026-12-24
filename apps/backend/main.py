@@ -28,14 +28,35 @@ store = StorageDB(settings.state_dir / "maintainer_records.json")
 STATE: dict[str, Any] = {"repos": {}, "actions": []}
 
 
+def public_view(repo: str, status: str, updated: float) -> dict[str, Any]:
+    """What the public dashboard may see of an event: no payload, no run details."""
+    return {"repo": repo, "status": status, "updated": updated}
+
+
 @app.on_event("startup")
 def load_persisted_state() -> None:
     for event in store.list("events")[-200:]:
         repo = str(event.get("repo", "unknown"))
         status = str(event.get("status", "unknown"))
-        updated = time.time()
+        updated = _timestamp(event)
         STATE["repos"][repo] = {"status": status, "updated": updated}
-        STATE["actions"].append({**event, "updated": updated})
+        STATE["actions"].append(public_view(repo, status, updated))
+
+
+def _timestamp(event: dict[str, Any]) -> float:
+    """The stored event's own time, if it has one (else now)."""
+    for key in ("updated", "created_at", "timestamp"):
+        value = event.get(key)
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, str):
+            try:
+                from datetime import datetime
+
+                return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+    return time.time()
 
 
 @app.get("/health")
@@ -54,12 +75,9 @@ async def event(data: dict[str, Any]) -> dict[str, bool]:
     status = str(data.get("status", "unknown"))
     run_id = str(data.get("run_id", ""))
 
-    enriched = {
-        **data,
-        "repo": repo,
-        "status": status,
-        "updated": time.time(),
-    }
+    # The full payload is stored (behind the token); the public state and
+    # the WebSocket get only the projection.
+    enriched = public_view(repo, status, time.time())
 
     STATE["repos"][repo] = {"status": status, "updated": enriched["updated"]}
     STATE["actions"].append(enriched)
