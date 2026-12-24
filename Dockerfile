@@ -1,7 +1,7 @@
 FROM node:20 AS frontend
 WORKDIR /app/frontend
-COPY apps/frontend/package.json ./package.json
-RUN npm install
+COPY apps/frontend/package.json apps/frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY apps/frontend .
 RUN npm run build
 
