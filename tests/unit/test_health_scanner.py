@@ -82,3 +82,9 @@ def test_malformed_github_response_is_unknown_not_a_crash(monkeypatch) -> None:
     for body in (ValueError("not json"), [], {"workflow_runs": "x"}, {"workflow_runs": [1]}, {}):
         monkeypatch.setattr(httpx, "get", lambda *a, b=body, **k: Resp(b))
         assert lookup("agent-matrix/x", "main") is None
+
+
+def test_non_string_conclusion_is_not_a_crash(tmp_path: Path) -> None:
+    for run in ({"conclusion": []}, {"conclusion": {"x": 1}}, {"conclusion": 3}, "not-a-dict"):
+        lookup = lambda *a, r=run: r
+        assert HealthScanner(ScannerConfig(repositories_file=_write(tmp_path), ci_lookup=lookup)).scan() == []

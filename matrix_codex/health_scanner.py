@@ -93,7 +93,8 @@ class HealthScanner:
             run = lookup(full_name, branch)
             # Only real failures count: a cancelled, stale or action_required
             # run says nothing about the code and must not trigger a repair.
-            if not run or run.get("conclusion") not in FAILED_CONCLUSIONS:
+            conclusion = run.get("conclusion") if isinstance(run, dict) else None
+            if not isinstance(conclusion, str) or conclusion not in FAILED_CONCLUSIONS:
                 continue
             issues.append(
                 HealthIssue(
