@@ -31,7 +31,10 @@ jobs:
     steps:
       - name: Validate inputs
         run: |
-          if ! printf '%s' "$OPERATION" | grep -Eq '^[a-z0-9][a-z0-9_.-]{0,63}$'; then
+          # Whole-string match ([[ =~ ]] anchors to the entire value, unlike
+          # grep, which checks line by line), so a newline can't sneak a second
+          # line into the branch name written to GITHUB_ENV below.
+          if ! [[ "$OPERATION" =~ ^[a-z0-9][a-z0-9_.-]{0,63}$ ]]; then
             echo "::error::invalid operation"; exit 1
           fi
       - uses: actions/checkout@v4

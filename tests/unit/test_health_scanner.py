@@ -51,3 +51,34 @@ def test_reports_only_failed_latest_runs_with_full_names(tmp_path: Path) -> None
 def test_unknown_state_is_not_a_finding(tmp_path: Path) -> None:
     issues = HealthScanner(ScannerConfig(repositories_file=_write(tmp_path), ci_lookup=lambda *a: None)).scan()
     assert issues == []
+
+
+def test_cancelled_or_action_required_runs_are_not_failures(tmp_path: Path) -> None:
+    for conclusion in ("cancelled", "action_required", "stale", "neutral", "skipped"):
+        lookup = lambda *a, c=conclusion: {"conclusion": c, "html_url": "https://x/run/2"}
+        assert HealthScanner(ScannerConfig(repositories_file=_write(tmp_path), ci_lookup=lookup)).scan() == []
+    for conclusion in ("failure", "timed_out", "startup_failure"):
+        lookup = lambda *a, c=conclusion: {"conclusion": c, "html_url": "https://x/run/3"}
+        assert HealthScanner(ScannerConfig(repositories_file=_write(tmp_path), ci_lookup=lookup)).scan()
+
+
+def test_malformed_github_response_is_unknown_not_a_crash(monkeypatch) -> None:
+    import httpx
+
+    from matrix_codex import health_scanner
+
+    class Resp:
+        status_code = 200
+
+        def __init__(self, body):
+            self._body = body
+
+        def json(self):
+            if isinstance(self._body, Exception):
+                raise self._body
+            return self._body
+
+    lookup = health_scanner.github_ci_lookup("token")
+    for body in (ValueError("not json"), [], {"workflow_runs": "x"}, {"workflow_runs": [1]}, {}):
+        monkeypatch.setattr(httpx, "get", lambda *a, b=body, **k: Resp(b))
+        assert lookup("agent-matrix/x", "main") is None

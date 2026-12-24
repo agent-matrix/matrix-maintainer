@@ -47,10 +47,19 @@ def github_ci_lookup(token: str) -> CiLookup:
             return None
         if resp.status_code != 200:
             return None
-        runs = resp.json().get("workflow_runs") or []
-        return runs[0] if runs else None
+        try:
+            data = resp.json()
+        except ValueError:
+            return None             # malformed body: state unknown, report nothing
+        runs = data.get("workflow_runs") if isinstance(data, dict) else None
+        if not isinstance(runs, list) or not runs or not isinstance(runs[0], dict):
+            return None
+        return runs[0]
 
     return lookup
+
+
+FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
 
 
 class HealthScanner:
@@ -82,7 +91,9 @@ class HealthScanner:
             full_name = full_repo_name(name, org)
             branch = repo.get("branch") or default_branch
             run = lookup(full_name, branch)
-            if not run or run.get("conclusion") in (None, "success", "skipped", "neutral"):
+            # Only real failures count: a cancelled, stale or action_required
+            # run says nothing about the code and must not trigger a repair.
+            if not run or run.get("conclusion") not in FAILED_CONCLUSIONS:
                 continue
             issues.append(
                 HealthIssue(

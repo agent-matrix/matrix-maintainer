@@ -33,3 +33,28 @@ def test_operation_is_validated_first(path: Path) -> None:
     names = [s.get("name") for s in job["steps"]]
     assert names[0] == "Validate inputs" or names[1] == "Validate inputs"
     assert job["env"]["OPERATION"] == "${{ inputs.operation }}"
+
+
+@pytest.mark.parametrize("path", WORKFLOWS[:2], ids=lambda p: p.name)
+@pytest.mark.parametrize("value,ok", [
+    ("maintenance", True),
+    ("dependency-update", True),
+    ("maintenance\nsecond-line", False),   # grep -E accepted this line by line
+    ("second\nmaintenance", False),
+    ("x\r", False),
+    ("a$(id)", False),
+    ("", False),
+])
+def test_operation_validator_matches_whole_value(path: Path, value: str, ok: bool) -> None:
+    """Run the workflow's own validation script in bash with OPERATION set."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("bash"):
+        pytest.skip("bash not available")
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    job = next(iter(doc["jobs"].values()))
+    script = next(s["run"] for s in job["steps"] if s.get("name") == "Validate inputs")
+    res = subprocess.run(["bash", "-e", "-c", script], env={"OPERATION": value, "PATH": "/usr/bin:/bin"},
+                         capture_output=True, text=True, check=False)
+    assert (res.returncode == 0) is ok, (value, res.stdout, res.stderr)
