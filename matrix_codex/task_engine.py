@@ -9,6 +9,7 @@ from matrix_codex.models import HealthIssue, MaintenanceTask
 
 ISSUE_TO_TASK = {
     "ci_missing_recent_success": "repair_ci",
+    "ci_latest_run_failed": "repair_ci",
     "dependency_review_due": "update_dependencies",
     "lint_failure": "repair_lint",
     "tests_failing": "repair_tests",

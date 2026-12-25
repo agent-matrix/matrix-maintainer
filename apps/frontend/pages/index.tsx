@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 
-type RepoState = Record<string, { status: string; updated: number }>;
-type ActionEvent = { repo: string; status: string; updated?: number };
+import {
+  type ActionEvent,
+  type RepoState,
+  mergeActions,
+  mergeRepos,
+  parseEvent,
+  parseSnapshot,
+} from "../lib/statusMerge";
 
 const statusColor = (status: string): string => {
   switch (status) {
@@ -24,30 +30,76 @@ export default function Home() {
   const [actions, setActions] = useState<ActionEvent[]>([]);
 
   useEffect(() => {
-    fetch("/api/status")
-      .then((res) => res.json())
-      .then((data) => {
-        setRepos(data.repos || {});
-        setActions(data.actions || []);
-      })
-      .catch(() => undefined);
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let poll: ReturnType<typeof setInterval> | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let backoff = 1000;
+    let inflight: AbortController | null = null;
 
-    const wsUrl = (process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws").trim();
-    const ws = new WebSocket(wsUrl);
-
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      setRepos((prev) => ({
-        ...prev,
-        [data.repo]: {
-          status: data.status,
-          updated: data.updated || Date.now() / 1000,
-        },
-      }));
-      setActions((prev) => [data, ...prev].slice(0, 50));
+    // Only the latest snapshot request counts (older ones are aborted), and a
+    // snapshot is merged by timestamp, so it can't undo a newer live event.
+    const loadStatus = () => {
+      inflight?.abort();
+      const ctl = new AbortController();
+      inflight = ctl;
+      fetch("/api/status", { signal: ctl.signal, cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body) => {
+          if (closed || ctl !== inflight) return;
+          const snap = parseSnapshot(body);
+          if (!snap) return;
+          setRepos((prev) => mergeRepos(prev, snap.repos));
+          setActions((prev) => mergeActions(prev, snap.actions));
+        })
+        .catch(() => undefined);
     };
 
-    return () => ws.close();
+    // Same-origin /ws by default (Next.js proxies it to the backend); an
+    // explicit NEXT_PUBLIC_WS_URL still wins, e.g. for local development.
+    const wsUrl = (
+      process.env.NEXT_PUBLIC_WS_URL ||
+      `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`
+    ).trim();
+
+    const connect = () => {
+      if (closed) return;
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        backoff = 1000;
+        if (poll) {
+          clearInterval(poll);
+          poll = null;
+        }
+        loadStatus();
+      };
+      ws.onmessage = (event) => {
+        if (closed) return;
+        const data = parseEvent(event.data);
+        if (!data) return;                      // ignore malformed messages
+        const updated = data.updated as number;   // parseEvent requires a finite server time
+        setRepos((prev) => mergeRepos(prev, { [data.repo]: { status: data.status, updated } }));
+        setActions((prev) => mergeActions(prev, [data]));
+      };
+      ws.onclose = () => {
+        if (closed) return;
+        // Live updates unavailable: keep the page fresh by polling, and retry.
+        if (!poll) poll = setInterval(loadStatus, 15000);
+        retry = setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 2, 60000);
+      };
+    };
+
+    loadStatus();
+    connect();
+
+    return () => {
+      closed = true;
+      inflight?.abort();
+      if (poll) clearInterval(poll);
+      if (retry) clearTimeout(retry);
+      ws?.close();
+    };
   }, []);
 
   const repoEntries = useMemo(() => Object.entries(repos).sort(([a], [b]) => a.localeCompare(b)), [repos]);

@@ -25,7 +25,18 @@ permissions:
 jobs:
   codex-maintain:
     runs-on: ubuntu-latest
+    env:
+      OPERATION: ${{ inputs.operation }}
+      FIX_MODE: ${{ inputs.fix_mode }}
     steps:
+      - name: Validate inputs
+        run: |
+          # Whole-string match ([[ =~ ]] anchors to the entire value, unlike
+          # grep, which checks line by line), so a newline can't sneak a second
+          # line into the branch name written to GITHUB_ENV below.
+          if ! [[ "$OPERATION" =~ ^[a-z0-9][a-z0-9_.-]{0,63}$ ]]; then
+            echo "::error::invalid operation"; exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.base_branch }}
@@ -37,14 +48,14 @@ jobs:
 
       - name: Create branch
         run: |
-          BRANCH="matrix-codex/${{ inputs.operation }}-${{ github.run_id }}"
+          BRANCH="matrix-codex/${OPERATION}-${{ github.run_id }}"
           echo "BRANCH=$BRANCH" >> "$GITHUB_ENV"
           git checkout -b "$BRANCH"
 
       - name: Run Codex wrapper
         run: |
           echo "TODO: replace with Codex execution wrapper"
-          echo "operation=${{ inputs.operation }} fix_mode=${{ inputs.fix_mode }}"
+          echo "operation=$OPERATION fix_mode=$FIX_MODE"
 
       - name: Validate
         run: |
@@ -56,7 +67,7 @@ jobs:
         run: |
           git add .
           git diff --cached --quiet && echo "No changes" && exit 0
-          git commit -m "chore: matrix-codex ${{ inputs.operation }}"
+          git commit -m "chore: matrix-codex $OPERATION"
           git push origin "$BRANCH"
 
       - name: Create PR
