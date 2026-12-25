@@ -5,7 +5,7 @@ repositories:
   - name: matrix-hub
     stack: python
     profile: python-service
-    branch: main
+    branch: master  # agent-matrix/matrix-hub's default branch
     tasks: [repair_tests, repair_lint, update_dependencies]
     risk: medium
   - name: matrix-guardian

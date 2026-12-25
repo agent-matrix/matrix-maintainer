@@ -20,3 +20,20 @@ def export_summary_json(path, summary: SiteSummary) -> None:
 def export_repos_json(path, reports: list[RepoHealthReport]) -> None:
     payload = {"items": [to_repo_item(report) for report in reports]}
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def build_status(settings) -> dict:
+    """Current status payload for `report-status`.
+
+    Keeps the repo reports written by the last `run-daily` (`items` in
+    state/latest_status.json), so refreshing the status never wipes them.
+    The CLI imported this function but it did not exist, so the whole
+    `matrix-codex` command failed to start.
+    """
+    path = settings.state_dir / "latest_status.json"
+    try:
+        current = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        current = {}
+    items = current.get("items") if isinstance(current, dict) else None
+    return {"items": items if isinstance(items, list) else []}

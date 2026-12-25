@@ -182,7 +182,7 @@ make build-site
 
 - API health: `GET /health`
 - Controller status: `GET /status`
-- Maintainer records: `/maintainer/runs`, `/maintainer/tasks`, `/maintainer/events`, `/maintainer/health_scans`
+- Maintainer records: `/maintainer/runs`, `/maintainer/tasks`, `/maintainer/events`, `/maintainer/health_scans` (require `MATRIX_API_TOKEN`, like the write endpoints)
 - WebSocket stream: `WS /ws`
 
 ---

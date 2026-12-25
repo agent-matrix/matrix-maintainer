@@ -5,6 +5,8 @@ on:
     branches: ["main", "master"]
     paths:
       - "apps/**"
+      - "matrix_codex/**"
+      - "pyproject.toml"
       - "Dockerfile"
       - "deploy/huggingface/**"
   workflow_dispatch: {}
@@ -50,8 +52,12 @@ jobs:
           mkdir -p "$DEPLOY_DIR/apps/backend" "$DEPLOY_DIR/apps/frontend" "$DEPLOY_DIR/deploy/huggingface"
           cp -r apps/backend/* "$DEPLOY_DIR/apps/backend/"
           cp -r apps/frontend/* "$DEPLOY_DIR/apps/frontend/"
+          cp -r matrix_codex "$DEPLOY_DIR/matrix_codex"
+          cp pyproject.toml "$DEPLOY_DIR/"
+          find "$DEPLOY_DIR/matrix_codex" -name __pycache__ -prune -exec rm -rf {} +
           cp Dockerfile "$DEPLOY_DIR/"
           cp deploy/huggingface/README.md "$DEPLOY_DIR/README.md"
+          cp deploy/huggingface/start.sh "$DEPLOY_DIR/deploy/huggingface/"
 
           rm -rf "$DEPLOY_DIR/apps/frontend/node_modules" "$DEPLOY_DIR/apps/frontend/.next"
 
@@ -60,6 +66,9 @@ jobs:
           test -f "$DEPLOY_DIR/apps/frontend/package.json"
           test -f "$DEPLOY_DIR/apps/frontend/next.config.js"
           test -f "$DEPLOY_DIR/apps/backend/main.py"
+          test -f "$DEPLOY_DIR/pyproject.toml"
+          test -f "$DEPLOY_DIR/matrix_codex/settings.py"
+          test -x "$DEPLOY_DIR/deploy/huggingface/start.sh"
 
       - name: Push deploy tree to HF Space
         if: steps.validate.outputs.ready == 'true'
