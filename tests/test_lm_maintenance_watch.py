@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -74,6 +75,72 @@ def test_dispatch_and_report_recheck_liveness(lab, event):
     assert db.snapshot(ENTRY)["latest"] is None
     if event != "deadline":
         assert db.schedule(replace(ENTRY, version="1.1.0")) is None
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_daily_consent_is_checked_again_after_restart(lab, running):
+    _, open_db = lab
+    db = open_db()
+    daily = db.schedule(ENTRY, reason="daily")
+    release = db.schedule(ENTRY)
+    if running:
+        attempt = db.dispatch(ENTRY, daily)
+    current = replace(ENTRY, daily=False)
+    db = open_db()
+    if running:
+        assert db.record(current, daily, report(attempt, 1000)) == "cancelled"
+    else:
+        assert db.dispatch(current, daily) is None
+    assert db.dispatch(ENTRY, daily) is None
+    assert db.snapshot(current)["latest"] is None
+    check = db.dispatch(current, release)
+    assert db.record(current, release, report(check, 1000, "pass")) == "observed"
+
+
+def test_jobs_without_a_reason_fail_closed_on_upgrade(lab, tmp_path):
+    _, open_db = lab
+    with sqlite3.connect(tmp_path / "test.sqlite") as db:
+        db.execute("""CREATE TABLE jobs (id TEXT PRIMARY KEY, enrollment TEXT, revision TEXT,
+                      deadline INTEGER, state TEXT, attempt INTEGER, created INTEGER)""")
+        for state in ("queued", "running"):
+            db.execute("INSERT INTO jobs VALUES (?,?,?,1060,?,1,1000)", (state, ENTRY.key, BASE, state))
+    db = open_db()
+    assert db.dispatch(ENTRY, "queued") is None
+    prior = Observation("old", BASE, 1000, "pass", 1, "matrixlab-observer", ENTRY.artifact)
+    assert db.record(ENTRY, "running", prior) == "cancelled"
+    assert db.snapshot(ENTRY)["latest"] is None
+    job = open_db().schedule(ENTRY)
+    assert db.dispatch(ENTRY, job) is not None
+
+
+def test_distinct_reports_and_candidate_in_the_same_second(lab):
+    clock, open_db = lab
+    db = open_db()
+    for reason in ("release", "daily"):
+        job = db.schedule(ENTRY, reason=reason)
+        observation = report(db.dispatch(ENTRY, job), clock["time"])
+        assert db.record(ENTRY, job, observation) == "failure"
+        assert db.record(ENTRY, job, observation) == "ignored"
+    assert db.snapshot(ENTRY)["failures"] == 2
+    assert db.proposal(ENTRY, approved=lambda _: True)["evidence_ref"] == observation.evidence_ref
+    clock["patch"] = PATCH
+    current = replace(ENTRY, daily=False)
+    job = open_db().schedule(current, reason="recheck", revision=PATCH)
+    passed = report(db.dispatch(current, job), clock["time"], "pass")
+    assert open_db().record(current, job, passed) == "closed"
+    assert db.snapshot(current)["latest"]["revision"] == PATCH
+
+
+def test_tied_timestamp_does_not_allow_duplicate_evidence(lab):
+    _, open_db = lab
+    db = open_db()
+    release = db.schedule(ENTRY)
+    daily = db.schedule(ENTRY, reason="daily")
+    first = report(db.dispatch(ENTRY, release), 1000)
+    second = report(db.dispatch(ENTRY, daily), 1000)
+    assert db.record(ENTRY, release, first) == "failure"
+    assert db.record(ENTRY, daily, replace(second, evidence_ref=first.evidence_ref)) == "duplicate"
+    assert db.snapshot(ENTRY)["failures"] == 1
 
 
 def test_retry_only_before_invocation(lab):

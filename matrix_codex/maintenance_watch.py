@@ -95,17 +95,19 @@ class Watch:
                  recheck: Callable[[str, str], bool]):
         self.path, self.now, self.consent, self.recheck = path, now, consent, recheck
         with self.transaction() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS pause (id INTEGER PRIMARY KEY);
-                CREATE TABLE IF NOT EXISTS jobs (
+            # Keep the schema check and any upgrade under the same writer lock.
+            db.execute("CREATE TABLE IF NOT EXISTS pause (id INTEGER PRIMARY KEY)")
+            db.execute("""CREATE TABLE IF NOT EXISTS jobs (
                   id TEXT PRIMARY KEY, enrollment TEXT, revision TEXT,
-                  deadline INTEGER, state TEXT, attempt INTEGER, created INTEGER);
-                CREATE TABLE IF NOT EXISTS evidence (ref TEXT PRIMARY KEY);
-                CREATE TABLE IF NOT EXISTS latest (
-                  enrollment TEXT PRIMARY KEY, observed INTEGER, report TEXT);
-                CREATE TABLE IF NOT EXISTS incidents (
-                  id TEXT PRIMARY KEY, failures INTEGER, state TEXT, proposed INTEGER);
-            """)
+                  deadline INTEGER, state TEXT, attempt INTEGER, created INTEGER, reason TEXT)""")
+            if "reason" not in {row[1] for row in db.execute("PRAGMA table_info(jobs)")}:
+                # Legacy jobs retain NULL. Never infer permission for those requests.
+                db.execute("ALTER TABLE jobs ADD COLUMN reason TEXT")
+            db.execute("CREATE TABLE IF NOT EXISTS evidence (ref TEXT PRIMARY KEY)")
+            db.execute("""CREATE TABLE IF NOT EXISTS latest (
+                  enrollment TEXT PRIMARY KEY, observed INTEGER, report TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS incidents (
+                  id TEXT PRIMARY KEY, failures INTEGER, state TEXT, proposed INTEGER)""")
 
     @contextmanager
     def transaction(self):
@@ -117,8 +119,11 @@ class Watch:
         finally:
             db.close()
 
-    def _active(self, db, entry, revision):
-        return (not db.execute("SELECT 1 FROM pause").fetchone()
+    def _active(self, db, entry, revision, reason):
+        return (reason in ("release", "daily", "recheck")
+                and (reason != "daily" or entry.daily is True)
+                and (reason == "recheck") == (revision != entry.revision)
+                and not db.execute("SELECT 1 FROM pause").fetchone()
                 and not db.execute("SELECT 1 FROM incidents WHERE id=? AND state='closed'",
                                    (entry.incident,)).fetchone()
                 and self.now() < entry.expires and self.consent(entry) is True
@@ -132,36 +137,33 @@ class Watch:
     def schedule(self, entry: Enrollment, *, reason="release", revision=None):
         now = self.now()
         revision = entry.revision if revision is None else revision
-        if reason == "daily" and entry.daily is not True:
-            return None
         if reason not in ("release", "daily", "recheck") or not re.fullmatch("[a-f0-9]{40}", revision):
-            return None
-        if (reason == "recheck") != (revision != entry.revision):
             return None
         request = _key(entry.key, reason, revision, now // 86400 if reason == "daily" else 0)
         with self.transaction() as db:
-            if not self._active(db, entry, revision):
+            if not self._active(db, entry, revision, reason):
                 return None
             if reason == "recheck" and not db.execute(
                 "SELECT 1 FROM incidents WHERE id=? AND state='open' AND proposed=1", (entry.incident,)
             ).fetchone():
                 return None
             added = db.execute(
-                "INSERT OR IGNORE INTO jobs VALUES (?,?,?,?,'queued',0,?)",
-                (request, entry.key, revision, min(now + 60, entry.expires), now),
+                """INSERT OR IGNORE INTO jobs (id,enrollment,revision,deadline,state,attempt,created,reason)
+                   VALUES (?,?,?,?,'queued',0,?,?)""",
+                (request, entry.key, revision, min(now + 60, entry.expires), now, reason),
             ).rowcount
             return request if added else None
 
     def dispatch(self, entry: Enrollment, request: str) -> Check | None:
         with self.transaction() as db:
             row = db.execute(
-                "SELECT revision,deadline,attempt FROM jobs WHERE id=? AND enrollment=? AND state='queued'",
+                "SELECT revision,deadline,attempt,reason FROM jobs WHERE id=? AND enrollment=? AND state='queued'",
                 (request, entry.key),
             ).fetchone()
             if not row:
                 return None
-            revision, deadline, attempt = row
-            if not self._active(db, entry, revision) or self.now() >= deadline:
+            revision, deadline, attempt, reason = row
+            if not self._active(db, entry, revision, reason) or self.now() >= deadline:
                 db.execute("UPDATE jobs SET state='cancelled' WHERE id=?", (request,))
                 return None
             db.execute("UPDATE jobs SET state='running', attempt=attempt+1 WHERE id=?", (request,))
@@ -170,13 +172,14 @@ class Watch:
     def record(self, entry: Enrollment, request: str, result: Observation) -> str:
         with self.transaction() as db:
             row = db.execute(
-                "SELECT revision,deadline,attempt,created FROM jobs WHERE id=? AND enrollment=? AND state='running'",
+                """SELECT revision,deadline,attempt,created,reason FROM jobs
+                   WHERE id=? AND enrollment=? AND state='running'""",
                 (request, entry.key),
             ).fetchone()
             if not row:
                 return "ignored"
-            revision, deadline, attempt, created = row
-            if not self._active(db, entry, revision) or self.now() >= deadline:
+            revision, deadline, attempt, created, reason = row
+            if not self._active(db, entry, revision, reason) or self.now() >= deadline:
                 db.execute("UPDATE jobs SET state='cancelled' WHERE id=?", (request,))
                 return "cancelled"
             if (result.request_id != _key(request, attempt) or result.revision != revision
@@ -192,10 +195,12 @@ class Watch:
                 return "uncertain"
             if not db.execute("INSERT OR IGNORE INTO evidence VALUES (?)", (result.evidence_ref,)).rowcount:
                 return "duplicate"
+            # BEGIN IMMEDIATE serializes receipt order for distinct evidence in the
+            # same clock second. The job and evidence checks above reject replays.
             written = db.execute(
                 """INSERT INTO latest VALUES (?,?,?) ON CONFLICT(enrollment) DO UPDATE SET
                    observed=excluded.observed,report=excluded.report
-                   WHERE excluded.observed > latest.observed""",
+                   WHERE excluded.observed >= latest.observed""",
                 (entry.key, result.observed, json.dumps(asdict(result), sort_keys=True)),
             ).rowcount
             if not written:
@@ -214,7 +219,7 @@ class Watch:
     def proposal(self, entry: Enrollment, *, approved: Callable[[str], bool]) -> dict | None:
         """Reserve one redacted handoff. Separate repair approval is mandatory."""
         with self.transaction() as db:
-            if not self._active(db, entry, entry.revision) or approved(entry.incident) is not True:
+            if not self._active(db, entry, entry.revision, "release") or approved(entry.incident) is not True:
                 return None
             report = db.execute("SELECT report FROM latest WHERE enrollment=?", (entry.key,)).fetchone()
             if not report or json.loads(report[0])["verdict"] != "wrong_greeting":
